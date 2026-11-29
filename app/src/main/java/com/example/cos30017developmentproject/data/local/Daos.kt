@@ -19,6 +19,12 @@ interface UserDao {
 	@Query("SELECT * FROM users WHERE email = :email COLLATE NOCASE LIMIT 1")
 	suspend fun getByEmail(email: String): UserEntity?
 
+	@Query("SELECT * FROM users WHERE firebase_uid = :firebaseUid LIMIT 1")
+	suspend fun getByFirebaseUid(firebaseUid: String): UserEntity?
+
+	@Query("UPDATE users SET firebase_uid = :firebaseUid WHERE id = :id AND (firebase_uid IS NULL OR firebase_uid = :firebaseUid)")
+	suspend fun attachFirebaseUid(id: Long, firebaseUid: String): Int
+
 	@Insert(onConflict = OnConflictStrategy.ABORT)
 	suspend fun insert(user: UserEntity): Long
 
@@ -113,4 +119,47 @@ interface FoundItemDao {
 
 	@Query("DELETE FROM found_items WHERE id = :id")
 	suspend fun deleteOwnedById(id: Long): Int
+
+	@Query("UPDATE found_items SET status = :status WHERE id = :id")
+	suspend fun updateStatus(id: Long, status: String): Int
+
+	@Query("UPDATE found_items SET status = :status WHERE id = :id AND status != 'CLOSED'")
+	suspend fun updateStatusIfNotClosed(id: Long, status: String): Int
+
+	@Query("UPDATE found_items SET status = :status WHERE id = :id AND status = 'OPEN'")
+	suspend fun updateStatusIfOpen(id: Long, status: String): Int
+
+	@Query("UPDATE found_items SET status = :status WHERE id = :id AND status = 'CLAIMED'")
+	suspend fun updateStatusIfClaimed(id: Long, status: String): Int
+}
+
+@Dao
+interface ClaimDao {
+	@Query("SELECT * FROM claims ORDER BY submitted_at DESC")
+	fun observeAll(): Flow<List<ClaimEntity>>
+
+	@Query("SELECT * FROM claims WHERE claimant_user_id = :userId ORDER BY submitted_at DESC")
+	fun observeByClaimant(userId: Long): Flow<List<ClaimEntity>>
+
+	@Query("SELECT * FROM claims WHERE id = :id")
+	suspend fun getById(id: Long): ClaimEntity?
+
+	@Query("SELECT * FROM claims WHERE claimant_user_id = :userId AND found_item_id = :foundItemId LIMIT 1")
+	suspend fun getByClaimantAndItem(userId: Long, foundItemId: Long): ClaimEntity?
+
+	@Insert(onConflict = OnConflictStrategy.ABORT)
+	suspend fun insert(claim: ClaimEntity): Long
+
+	@Query("UPDATE claims SET status = :status WHERE id = :id AND status IN ('Pending', 'PENDING')")
+	suspend fun updateStatusIfPending(id: Long, status: String): Int
+
+	@Query("""
+		UPDATE claims
+		SET description = :description, status = 'Pending', submitted_at = :submittedAt
+		WHERE id = :id AND status IN ('Rejected', 'REJECTED')
+	""")
+	suspend fun resubmitRejected(id: Long, description: String, submittedAt: Long): Int
+
+	@Query("SELECT COUNT(*) FROM claims WHERE found_item_id = :foundItemId AND status IN ('Pending', 'PENDING')")
+	suspend fun countPendingForItem(foundItemId: Long): Int
 }

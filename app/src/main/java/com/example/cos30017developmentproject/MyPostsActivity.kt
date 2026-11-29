@@ -2,8 +2,10 @@ package com.example.cos30017developmentproject
 
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import android.view.View
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -14,18 +16,17 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.cos30017developmentproject.auth.SessionManager
-import com.example.cos30017developmentproject.data.local.AppDatabase
-import com.example.cos30017developmentproject.data.local.LostAndFoundRepository
+import com.example.cos30017developmentproject.data.remote.FirestoreItemRepository
 import com.example.cos30017developmentproject.ui.home.ItemCard
 import com.example.cos30017developmentproject.ui.home.ItemCardAdapter
 import com.example.cos30017developmentproject.ui.home.toItemCard
 import com.google.android.material.appbar.MaterialToolbar
 import com.google.android.material.button.MaterialButton
-import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
 class MyPostsActivity : AppCompatActivity() {
-	private lateinit var repository: LostAndFoundRepository
+	private lateinit var repository: FirestoreItemRepository
 	private lateinit var sessionManager: SessionManager
 	private lateinit var adapter: ItemCardAdapter
 	private var filter = PostFilter.ALL
@@ -47,8 +48,8 @@ class MyPostsActivity : AppCompatActivity() {
 			view.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, keyboard.bottom))
 			WindowInsetsCompat.CONSUMED
 		}
-		repository = LostAndFoundRepository(AppDatabase.getInstance(this))
-		findViewById<MaterialToolbar>(R.id.my_posts_toolbar).setNavigationOnClickListener { finish() }
+		repository = FirestoreItemRepository()
+		findViewById<MaterialToolbar>(R.id.my_posts_toolbar).setNavigationOnClickListener { backToItems() }
 		adapter = ItemCardAdapter(onItemClick = ::openItemDetails)
 		adapter.setListMode(true)
 		findViewById<RecyclerView>(R.id.my_posts_list).apply {
@@ -58,20 +59,25 @@ class MyPostsActivity : AppCompatActivity() {
 		findViewById<View>(R.id.my_posts_filter_all).setOnClickListener { setFilter(PostFilter.ALL) }
 		findViewById<View>(R.id.my_posts_filter_lost).setOnClickListener { setFilter(PostFilter.LOST) }
 		findViewById<View>(R.id.my_posts_filter_found).setOnClickListener { setFilter(PostFilter.FOUND) }
+		findViewById<View>(R.id.my_posts_back_to_items).setOnClickListener { backToItems() }
 		setFilter(PostFilter.ALL)
 		observePosts()
 	}
 
 	private fun observePosts() {
-		val userId = sessionManager.userId ?: return
+		val uid = repository.currentUserUid ?: return
 		lifecycleScope.launch {
-			combine(repository.observeLostItems(), repository.observeFoundItems()) { lost, found ->
-				(lost.filter { it.postedByUserId == userId }.map { it.toItemCard(this@MyPostsActivity) } +
-					found.filter { it.postedByUserId == userId }.map { it.toItemCard(this@MyPostsActivity) })
-			}.collect { cards ->
-				allCards = cards
-				applyFilter()
-			}
+			repository.observeItems(postedBy = uid)
+				.catch { error ->
+					Log.e(TAG, "Unable to load current user's posts", error)
+					Toast.makeText(this@MyPostsActivity, R.string.items_load_failed, Toast.LENGTH_SHORT).show()
+					emit(emptyList())
+				}
+				.collect { items ->
+					val cards = items.map { it.toItemCard(this@MyPostsActivity) }
+					allCards = cards
+					applyFilter()
+				}
 		}
 	}
 
@@ -99,18 +105,13 @@ class MyPostsActivity : AppCompatActivity() {
 
 	private fun bindFilterButton(id: Int, selected: Boolean) {
 		val button = findViewById<MaterialButton>(id)
-		button.backgroundTintList = ContextCompat.getColorStateList(
-			this,
-			if (selected) R.color.brand_red_accessible else R.color.white
-		)
-		button.setTextColor(
-			ContextCompat.getColor(this, if (selected) R.color.white else R.color.brand_red_accessible)
-		)
-		button.strokeColor = ContextCompat.getColorStateList(
-			this,
-			if (selected) R.color.brand_red_accessible else R.color.brand_red_accessible
-		)
-		button.strokeWidth = (1 * resources.displayMetrics.density).toInt()
+		button.isChecked = selected
+		button.backgroundTintList = ContextCompat.getColorStateList(this, R.color.white)
+		val strokeColor = if (selected) android.graphics.Color.parseColor("#D32F2F") else android.graphics.Color.parseColor("#E0E0E0")
+		val textColor = if (selected) android.graphics.Color.parseColor("#D32F2F") else android.graphics.Color.parseColor("#757575")
+		button.setTextColor(textColor)
+		button.strokeColor = android.content.res.ColorStateList.valueOf(strokeColor)
+		button.strokeWidth = (1 * resources.displayMetrics.density).toInt().coerceAtLeast(1)
 	}
 
 	private fun openItemDetails(item: ItemCard) {
@@ -125,9 +126,22 @@ class MyPostsActivity : AppCompatActivity() {
 		)
 	}
 
+	private fun backToItems() {
+		startActivity(
+			Intent(this, MainActivity::class.java)
+				.putExtra(MainActivity.EXTRA_SELECTED_NAVIGATION, R.id.nav_items)
+				.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+		)
+		finish()
+	}
+
 	private enum class PostFilter {
 		ALL,
 		LOST,
 		FOUND
+	}
+
+	private companion object {
+		const val TAG = "MyPostsActivity"
 	}
 }

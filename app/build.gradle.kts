@@ -1,6 +1,9 @@
 plugins {
 	alias(libs.plugins.android.application)
 	alias(libs.plugins.ksp)
+
+	// Add the Google services Gradle plugin
+	id("com.google.gms.google-services")
 }
 
 android {
@@ -16,7 +19,7 @@ android {
 		versionCode = 1
 		versionName = "1.0"
 
-		testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+		testInstrumentationRunner = "com.example.cos30017developmentproject.FirebaseAuthEmulatorRunner"
 	}
 
 	buildTypes {
@@ -49,4 +52,22 @@ dependencies {
 	testImplementation(libs.junit)
 	androidTestImplementation(libs.androidx.espresso.core)
 	androidTestImplementation(libs.androidx.junit)
+
+	// Import the Firebase BoM
+	implementation(platform(libs.firebase.bom))
+
+	// TODO: Add the dependencies for Firebase products you want to use
+	// When using the BoM, don't specify versions in Firebase dependencies
+	implementation(libs.firebase.analytics)
+	implementation(libs.firebase.auth)
+	implementation(libs.firebase.firestore)
+	implementation(libs.firebase.messaging)
+	implementation(libs.glide)
+	implementation(libs.kotlinx.coroutines.play.services)
+
+	// Add the dependencies for any other desired Firebase products
+	// https://firebase.google.com/docs/android/setup#available-libraries
+
+	// Add Cloudinary Android SDKs
+	implementation("com.cloudinary:cloudinary-android:3.0.2")
 }

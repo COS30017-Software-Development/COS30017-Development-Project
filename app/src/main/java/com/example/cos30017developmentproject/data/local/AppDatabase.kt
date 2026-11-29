@@ -9,14 +9,15 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.cos30017developmentproject.auth.PasswordHasher
 
 @Database(
-	entities = [UserEntity::class, LostItemEntity::class, FoundItemEntity::class],
-	version = 5,
+	entities = [UserEntity::class, LostItemEntity::class, FoundItemEntity::class, ClaimEntity::class],
+	version = 8,
 	exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
 	abstract fun userDao(): UserDao
 	abstract fun lostItemDao(): LostItemDao
 	abstract fun foundItemDao(): FoundItemDao
+	abstract fun claimDao(): ClaimDao
 
 	companion object {
 		private const val DATABASE_NAME = "campus_lost_and_found.db"
@@ -43,6 +44,37 @@ abstract class AppDatabase : RoomDatabase() {
 				insertAdminUser(db)
 			}
 		}
+		val MIGRATION_5_6 = object : Migration(5, 6) {
+			override fun migrate(db: SupportSQLiteDatabase) {
+				db.execSQL("ALTER TABLE found_items ADD COLUMN status TEXT NOT NULL DEFAULT 'ACTIVE'")
+				db.execSQL("""
+					CREATE TABLE IF NOT EXISTS claims (
+						id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+						found_item_id INTEGER NOT NULL,
+						claimant_user_id INTEGER NOT NULL,
+						description TEXT NOT NULL,
+						status TEXT NOT NULL,
+						submitted_at INTEGER NOT NULL,
+						FOREIGN KEY(found_item_id) REFERENCES found_items(id) ON DELETE CASCADE,
+						FOREIGN KEY(claimant_user_id) REFERENCES users(id) ON DELETE CASCADE
+					)
+				""")
+				db.execSQL("CREATE INDEX IF NOT EXISTS index_claims_found_item_id ON claims(found_item_id)")
+				db.execSQL("CREATE INDEX IF NOT EXISTS index_claims_claimant_user_id ON claims(claimant_user_id)")
+				db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_claims_claimant_user_id_found_item_id ON claims(claimant_user_id, found_item_id)")
+			}
+		}
+		val MIGRATION_6_7 = object : Migration(6, 7) {
+			override fun migrate(db: SupportSQLiteDatabase) {
+				db.execSQL("UPDATE found_items SET status = 'OPEN' WHERE status = 'ACTIVE'")
+			}
+		}
+		val MIGRATION_7_8 = object : Migration(7, 8) {
+			override fun migrate(db: SupportSQLiteDatabase) {
+				db.execSQL("ALTER TABLE users ADD COLUMN firebase_uid TEXT")
+				db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_users_firebase_uid ON users(firebase_uid)")
+			}
+		}
 
 		@Volatile
 		private var instance: AppDatabase? = null
@@ -52,7 +84,7 @@ abstract class AppDatabase : RoomDatabase() {
 				context.applicationContext,
 				AppDatabase::class.java,
 				DATABASE_NAME
-			).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).addCallback(SeedDataCallback()).build().also { instance = it }
+			).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8).addCallback(SeedDataCallback()).build().also { instance = it }
 		}
 	}
 }
@@ -71,9 +103,9 @@ private class SeedDataCallback : RoomDatabase.Callback() {
 		db.execSQL("INSERT INTO lost_items (title, description, location, category, image_name, posted_by_user_id) VALUES ('Study backpack', 'Lost after an afternoon class. A black bag containing study notes.', 'Classroom', 'Backpack', 'sample_backpack', 2)")
 		db.execSQL("INSERT INTO lost_items (title, description, location, category, image_name, posted_by_user_id) VALUES ('Locker keys', 'Lost near the study area. A small set of keys with a red ring.', 'Study area', 'Keys', 'sample_keys', 1)")
 
-		db.execSQL("INSERT INTO found_items (title, description, location, category, image_name, posted_by_user_id) VALUES ('Black backpack', 'Found near the library entrance. Black backpack with a front zip pocket.', 'Library entrance', 'Backpack', 'sample_backpack', 2)")
-		db.execSQL("INSERT INTO found_items (title, description, location, category, image_name, posted_by_user_id) VALUES ('Headphones', 'Found in a campus study area. Black over-ear headphones.', 'Study area', 'Headphones', 'sample_headphones', 1)")
-		db.execSQL("INSERT INTO found_items (title, description, location, category, image_name, posted_by_user_id) VALUES ('Sports bottle', 'Found near the sports area. A reusable bottle with a screw-top lid.', 'Sports area', 'Bottle', 'sample_bottle', 2)")
+		db.execSQL("INSERT INTO found_items (title, description, location, category, image_name, posted_by_user_id, status) VALUES ('Black backpack', 'Found near the library entrance. Black backpack with a front zip pocket.', 'Library entrance', 'Backpack', 'sample_backpack', 2, 'OPEN')")
+		db.execSQL("INSERT INTO found_items (title, description, location, category, image_name, posted_by_user_id, status) VALUES ('Headphones', 'Found in a campus study area. Black over-ear headphones.', 'Study area', 'Headphones', 'sample_headphones', 1, 'OPEN')")
+		db.execSQL("INSERT INTO found_items (title, description, location, category, image_name, posted_by_user_id, status) VALUES ('Sports bottle', 'Found near the sports area. A reusable bottle with a screw-top lid.', 'Sports area', 'Bottle', 'sample_bottle', 2, 'OPEN')")
 	}
 }
 
@@ -87,7 +119,7 @@ private fun insertSeedUser(
 ) {
 	val storedPassword = PasswordHasher().hash(password.toCharArray())
 	db.compileStatement(
-		"INSERT INTO users (id, username, email, student_id, password_hash, password_salt) VALUES (?, ?, ?, ?, ?, ?)"
+		"INSERT INTO users (id, username, email, student_id, password_hash, password_salt, role) VALUES (?, ?, ?, ?, ?, ?, ?)"
 	).apply {
 		bindLong(1, id)
 		bindString(2, username)
@@ -95,6 +127,7 @@ private fun insertSeedUser(
 		bindString(4, studentId)
 		bindBlob(5, storedPassword.hash)
 		bindBlob(6, storedPassword.salt)
+		bindString(7, UserRole.STUDENT)
 		executeInsert()
 	}
 }
